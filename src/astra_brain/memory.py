@@ -4,6 +4,7 @@ No external network access; callers own the data and must authorize its collecti
 """
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -44,7 +45,7 @@ class MemoryStore:
 
     def initialize(self) -> None:
         sql = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.executescript(sql)
             migration = conn.execute(
                 "SELECT version FROM schema_migrations WHERE version=1"
@@ -66,7 +67,7 @@ class MemoryStore:
             raise ValueError("content, source and domain must be nonempty")
         eid = new_id()
         now = utcnow()
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.execute(
                 """INSERT INTO events
                    (id,occurred_at,ingested_at,source,domain,kind,content,metadata_json)
@@ -100,7 +101,7 @@ class MemoryStore:
             raise ValueError("at least one source event is required")
         mid = new_id()
         now = utcnow()
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             for eid in set(event_ids):
                 row = conn.execute(
                     "SELECT domain FROM events WHERE id=?", (eid,)
@@ -133,7 +134,7 @@ class MemoryStore:
         return mid
 
     def get_memory(self, memory_id: str, *, domain: str = "personal") -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM memories WHERE id=? AND domain=?", (memory_id, domain)
             ).fetchone()
@@ -149,7 +150,7 @@ class MemoryStore:
         # FTS5 MATCH is an expression language. Quote the user's words as a
         # literal phrase to avoid syntax surprises and operator injection.
         phrase = '"' + query.replace('"', '""') + '"'
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             rows = conn.execute(
                 """SELECT m.*, bm25(memories_fts) AS rank
                    FROM memories_fts
@@ -164,7 +165,7 @@ class MemoryStore:
     def set_status(self, memory_id: str, status: str, *, domain: str = "personal") -> None:
         if status not in {"active", "superseded", "disputed", "archived", "deleted"}:
             raise ValueError("invalid status")
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             result = conn.execute(
                 "UPDATE memories SET status=?,updated_at=? WHERE id=? AND domain=?",
                 (status, utcnow(), memory_id, domain),
@@ -174,7 +175,7 @@ class MemoryStore:
             self._audit(conn, "status", "memory", memory_id, {"status": status})
 
     def event(self, event_id: str, *, domain: str = "personal") -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             row = conn.execute(
                 "SELECT * FROM events WHERE id=? AND domain=?", (event_id, domain)
             ).fetchone()
